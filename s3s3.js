@@ -19,6 +19,7 @@ let STRINGS = undefined;
 
 const LATEST_BATTLE_HISTORIES_QUERY = "b24d22fd6cb251c515c2b90044039698aa27bc1fab15801d83014d919cd45780";
 const VS_HISTORY_DETAIL_QUERY = "94faa2ff992222d11ced55e0f349920a82ac50f414ae33c83d1d1c9d8161c5dd";
+const X_BATTLE_HISTORIES_QUERY = "eb5996a12705c2e94813a62e05c0dc419aad2811b8d49d53e5732290105559cb";
 const COOP_HISTORY_QUERY = "e11a8cf2c3de7348495dea5cdcaa25e0c153541c4ed63f044b6c174bc5b703df";
 const COOP_HISTORY_DETAIL_QUERY = "f2d55873a9281213ae27edc171e2b19131b3021a2ae263757543cdd3bf015cc8";
 
@@ -224,6 +225,7 @@ if (uploadedBattleIds === undefined) {
 
 // Fetch latest battles.
 // TODO: fetch the latest 50 battles in each modes.
+let xBattleGroups = undefined;
 let battleIndex = 0;
 const battleData = await fetchGraphQl(LATEST_BATTLE_HISTORIES_QUERY);
 if (battleData === undefined) {
@@ -506,13 +508,32 @@ for (let i = battleGroups.length - 1; i >= 0; i--) {
         try {
           payload["bankara_power_after"] = battle["bankaraMatch"]["bankaraPower"]["power"];
         } catch {}
+
+        if (!payload["bankara_power_after"]) {
+          try {
+            payload["series_weapon_power_after"] = battle["bankaraMatch"]["weaponPower"];
+          } catch {}
+        }
       }
 
       // X Battles.
-      // TODO: fetch overview.
       if (mode === "X_MATCH") {
         if (battle["xMatch"]["lastXPower"]) {
           payload["x_power_before"] = battle["xMatch"]["lastXPower"];
+        }
+
+        // X Power after is only available in the overview, and only for the last battle of a completed measurement.
+        if (xBattleGroups === undefined) {
+          try {
+            const xData = await fetchGraphQl(X_BATTLE_HISTORIES_QUERY, {}, true);
+            xBattleGroups = xData["xBattleHistories"]["historyGroups"]["nodes"];
+          } catch {
+            xBattleGroups = [];
+          }
+        }
+        const xPowerAfter = findXPowerAfter(xBattleGroups, id);
+        if (xPowerAfter) {
+          payload["x_power_after"] = xPowerAfter;
         }
       }
 
@@ -989,6 +1010,22 @@ async function fetchGraphQl(hash, variables, throwable) {
     }
     return undefined;
   }
+}
+
+function findXPowerAfter(groups, id) {
+  const normalize = (raw) => Data.fromBase64String(raw).toRawString().replace("XMATCH", "RECENT");
+  const target = normalize(id);
+  for (const group of groups) {
+    const latest = group["historyDetails"]["nodes"][0];
+    if (latest && normalize(latest["id"]) === target) {
+      const measurement = group["xMatchMeasurement"];
+      if (measurement?.["state"] === "COMPLETED") {
+        return measurement["xPowerAfter"];
+      }
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 async function getUploaded(path) {
